@@ -1,16 +1,24 @@
 import React, { useState, useCallback } from 'react';
 import { UNITS } from '../../../shared/constants/units';
+import { TIME_UNITS } from '../../../shared/constants/timeUnits';
+import { createRecipe, deleteRecipe } from '../../../shared/api';
+import RecipeModal from './RecipeModal';
 import './RecipesPage.css';
 
-const RecipesPage = ({ recipes, setRecipes, users }) => {
+const RecipesPage = ({ recipes, users, refreshRecipes, pantryItems = [], currentUser, refreshPantryItems }) => {
   const [currentRecipe, setCurrentRecipe] = useState({
     name: '',
     ingredients: [{ name: '', quantity: '', unit: 'cups' }],
     method: '',
-    cookingTime: ''
+    cookingTime: {
+      quantity: '',
+      unit: 'minutes'
+    }
   });
 
   const [showForm, setShowForm] = useState(false);
+  const [selectedRecipe, setSelectedRecipe] = useState(null);
+  const [showRecipeModal, setShowRecipeModal] = useState(false);
 
   const handleNameChange = useCallback((e) => {
     const value = e.target.value;
@@ -78,36 +86,61 @@ const RecipesPage = ({ recipes, setRecipes, users }) => {
     }));
   }, []);
 
-  const handleCookingTimeChange = useCallback((e) => {
+  const handleCookingTimeQuantityChange = useCallback((e) => {
     const value = e.target.value;
     setCurrentRecipe(prev => ({
       ...prev,
-      cookingTime: value
+      cookingTime: {
+        ...prev.cookingTime,
+        quantity: value
+      }
     }));
   }, []);
 
-  const handleSubmit = useCallback((e) => {
+  const handleCookingTimeUnitChange = useCallback((e) => {
+    const value = e.target.value;
+    setCurrentRecipe(prev => ({
+      ...prev,
+      cookingTime: {
+        ...prev.cookingTime,
+        unit: value
+      }
+    }));
+  }, []);
+
+  const handleSubmit = useCallback(async (e) => {
     e.preventDefault();
     const hasValidIngredients = currentRecipe.ingredients.some(ing => ing.name.trim() && ing.quantity.trim());
     
-    if (currentRecipe.name.trim() && hasValidIngredients && currentRecipe.method.trim() && currentRecipe.cookingTime.trim()) {
+    const hasValidCookingTime = currentRecipe.cookingTime.quantity.trim() && parseFloat(currentRecipe.cookingTime.quantity) > 0;
+    
+    if (currentRecipe.name.trim() && hasValidIngredients && currentRecipe.method.trim() && hasValidCookingTime) {
       const filteredIngredients = currentRecipe.ingredients.filter(ing => ing.name.trim() && ing.quantity.trim());
       
       const newRecipe = {
         ...currentRecipe,
         ingredients: filteredIngredients,
-        id: Date.now()
+        id: Date.now().toString() // Ensure ID is a string for backend
       };
-      setRecipes(prev => [...prev, newRecipe]);
+      try {
+        await createRecipe(newRecipe);
+        refreshRecipes(); // Refresh recipes after creation
+      } catch (error) {
+        console.error('Error creating recipe:', error);
+        alert('Failed to create recipe. Please try again.');
+      }
       setCurrentRecipe({
         name: '',
         ingredients: [{ name: '', quantity: '', unit: 'cups' }],
         method: '',
-        cookingTime: ''
+        cookingTime: {
+          quantity: '',
+          unit: 'minutes'
+        }
       });
       setShowForm(false); // Hide form after successful submission
     }
-  }, [currentRecipe, setRecipes]);
+  }, [currentRecipe, refreshRecipes]);
 
   const toggleForm = useCallback(() => {
     setShowForm(prev => !prev);
@@ -117,14 +150,33 @@ const RecipesPage = ({ recipes, setRecipes, users }) => {
         name: '',
         ingredients: [{ name: '', quantity: '', unit: 'cups' }],
         method: '',
-        cookingTime: ''
+        cookingTime: {
+          quantity: '',
+          unit: 'minutes'
+        }
       });
     }
   }, [showForm]);
 
-  const deleteRecipe = useCallback((id) => {
-    setRecipes(prev => prev.filter(recipe => recipe.id !== id));
-  }, [setRecipes]);
+  const handleDeleteRecipe = useCallback(async (id) => {
+    try {
+      await deleteRecipe(id);
+      refreshRecipes(); // Refresh recipes after deletion
+    } catch (error) {
+      console.error('Error deleting recipe:', error);
+      alert('Failed to delete recipe. Please try again.');
+    }
+  }, [refreshRecipes]);
+
+  const openRecipeModal = useCallback((recipe) => {
+    setSelectedRecipe(recipe);
+    setShowRecipeModal(true);
+  }, []);
+
+  const closeRecipeModal = useCallback(() => {
+    setShowRecipeModal(false);
+    setSelectedRecipe(null);
+  }, []);
 
   return (
     <div className="recipes-page-container">
@@ -147,50 +199,44 @@ const RecipesPage = ({ recipes, setRecipes, users }) => {
         ) : (
           <div className="recipes-grid">
             {recipes.map((recipe) => (
-              <div key={recipe.id} className="recipe-card">
+              <div key={recipe.id} className="recipe-card" onClick={() => openRecipeModal(recipe)}>
                 <div className="recipe-header">
                   <div className="recipe-title-section">
                     <h3>{recipe.name}</h3>
                     {recipe.cookingTime && (
-                      <p className="recipe-cooking-time">⏱️ {recipe.cookingTime}</p>
+                      <p className="recipe-cooking-time">
+                        ⏱️ {typeof recipe.cookingTime === 'object' 
+                          ? `${recipe.cookingTime.quantity} ${recipe.cookingTime.unit}`
+                          : recipe.cookingTime
+                        }
+                      </p>
                     )}
                   </div>
                   <button
-                    onClick={() => deleteRecipe(recipe.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteRecipe(recipe.id);
+                    }}
                     className="delete-recipe"
+                    title="Delete recipe"
                   >
-                    Delete
+                    🗑️
                   </button>
                 </div>
                 
-                <div className="recipe-content">
-                  <div className="ingredients-section">
-                    <h4>Ingredients:</h4>
-                    <ul>
-                      {recipe.ingredients.map((ingredient, index) => {
-                        // Handle both old string format and new object format for backward compatibility
-                        const ingredientName = typeof ingredient === 'string' ? ingredient : ingredient.name;
-                        const ingredientQuantity = typeof ingredient === 'string' ? '' : ingredient.quantity;
-                        const ingredientUnit = typeof ingredient === 'string' ? '' : ingredient.unit;
-                        
-                        return (
-                          <li key={index} className="">
-                            <div className="ingredient-display">
-                              <span className="ingredient-amount">
-                                {ingredientQuantity && ingredientUnit && (
-                                  <strong>{ingredientQuantity} {ingredientUnit}</strong>
-                                )}
-                              </span>
-                              <span className="ingredient-name">{ingredientName}</span>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                <div className="recipe-preview">
+                  <div className="ingredients-preview">
+                    <h4>Ingredients ({recipe.ingredients?.length || 0}):</h4>
+                    <p className="ingredients-summary">
+                      {recipe.ingredients?.slice(0, 3).map(ingredient => {
+                        const name = typeof ingredient === 'string' ? ingredient : ingredient.name;
+                        return name;
+                      }).join(', ')}
+                      {recipe.ingredients?.length > 3 && '...'}
+                    </p>
                   </div>
-                  <div className="method-section">
-                    <h4>Method:</h4>
-                    <p>{recipe.method}</p>
+                  <div className="click-hint">
+                    <span>Click to view full recipe</span>
                   </div>
                 </div>
               </div>
@@ -296,16 +342,31 @@ const RecipesPage = ({ recipes, setRecipes, users }) => {
               </div>
 
               <div className="form-group">
-                <label htmlFor="recipe-cooking-time">Cooking Time:</label>
-                <input
-                  id="recipe-cooking-time"
-                  type="text"
-                  value={currentRecipe.cookingTime}
-                  onChange={handleCookingTimeChange}
-                  placeholder="e.g., 1 hour, 30 minutes"
-                  required
-                  autoComplete="off"
-                />
+                <label>Cooking Time:</label>
+                <div className="cooking-time-input-group">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={currentRecipe.cookingTime.quantity}
+                    onChange={handleCookingTimeQuantityChange}
+                    placeholder="Time"
+                    className="cooking-time-quantity-input"
+                    required
+                    autoComplete="off"
+                  />
+                  <select
+                    value={currentRecipe.cookingTime.unit}
+                    onChange={handleCookingTimeUnitChange}
+                    className="cooking-time-unit-select"
+                  >
+                    {TIME_UNITS.map(unit => (
+                      <option key={unit} value={unit}>
+                        {unit}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="form-actions">
@@ -320,6 +381,16 @@ const RecipesPage = ({ recipes, setRecipes, users }) => {
           </div>
         </div>
       )}
+
+      {/* Recipe Modal */}
+      <RecipeModal 
+        recipe={selectedRecipe}
+        isOpen={showRecipeModal}
+        onClose={closeRecipeModal}
+        pantryItems={pantryItems}
+        currentUser={currentUser}
+        refreshPantryItems={refreshPantryItems}
+      />
     </div>
   );
 };
